@@ -1,0 +1,46 @@
+volumes:
+  ydb_data:
+    driver: local
+  ydb_certs:
+    driver: local
+
+services:
+  ydb-db:
+    image: ydbplatform/local-ydb:latest
+    platform: linux/amd64
+    volumes:
+      - ydb_certs:/ydb_certs
+      - ydb_data:/ydb_data
+    environment:
+      GRPC_TLS_PORT: 2135
+      GRPC_PORT: 2136
+      MON_PORT: 8765
+
+  ydb-keycloak:
+    image: quay.io/keycloak/keycloak:26.4.7
+    volumes:
+      - ./ydb-providers/keycloak-ydb-extension-1.0-SNAPSHOT.jar:/opt/keycloak/providers/keycloak-ydb-extension-1.0-SNAPSHOT.jar
+      - ./ydb-conf/keycloak.conf:/opt/keycloak/conf/keycloak.conf
+    entrypoint: /opt/keycloak/bin/kc.sh
+    command: >
+      -v start-dev
+      --cache=local
+    environment:
+      JAVA_OPTS_APPEND: -javaagent:/opt/keycloak/providers/keycloak-ydb-extension-1.0-SNAPSHOT.jar
+    depends_on:
+      ydb-db:
+        condition: service_started
+
+  ydb-proxy:
+    build:
+      context: ../../../../keycloak-retry-proxy
+    environment:
+      TARGET_URL: http://ydb-keycloak:8080
+      MAX_RETRIES: 10
+      BASE_DELAY_MS: 50
+      MAX_DELAY_MS: 2000
+      LISTEN_PORT: 8080
+    ports:
+      - 9090:8080
+    depends_on:
+      - ydb-keycloak
